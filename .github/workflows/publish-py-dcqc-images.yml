@@ -41,15 +41,8 @@ jobs:
             [ -z "$dir" ] && continue
             for dockerfile in "$dir"/*/Dockerfile; do
               name="$(basename "$(dirname "$dockerfile")")"
-              # Most images build from the repo root because they import
-              # qc_common/. matrix_content_qc builds from scrnaseq_qc_pipeline/
-              # (see the header of its Dockerfile).
-              case "$name" in
-                matrix_content_qc) context=scrnaseq_qc_pipeline ;;
-                *) context=. ;;
-              esac
-              checks="$(jq -c --arg n "$name" --arg f "$dockerfile" --arg c "$context" \
-                '. + [{name: $n, file: $f, context: $c}]' <<< "$checks")"
+              checks="$(jq -c --arg n "$name" --arg f "$dockerfile" \
+                '. + [{name: $n, file: $f}]' <<< "$checks")"
             done
           done <<< "$PY_DCQC_DIRS"
           echo "Found: $checks"
@@ -108,7 +101,8 @@ jobs:
       - name: Build and push ${{ matrix.check.name }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: ${{ matrix.check.context }}
+          # All py_dcqc images build from the repo root (see each Dockerfile header).
+          context: .
           file: ${{ matrix.check.file }}
           platforms: linux/amd64
           push: true
