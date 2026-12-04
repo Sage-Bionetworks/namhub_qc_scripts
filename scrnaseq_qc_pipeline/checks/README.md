@@ -42,6 +42,41 @@ The matching py-dcqc test classes (`FqLintTest`, `FastqcTest`,
 metrics, and the `FastqSuite`/`CellrangerMatrixTarSuite` entries) are in
 `py_dcqc_integration/`, with a patch for py-dcqc.
 
+### Smoke tests: `<check>/test/smoke_test.py`
+
+Every folder in `py_dcqc/` that has a `Dockerfile` also has a `test/`
+folder with a smoke test for that check. The test runs the **built image**
+on small inputs it generates itself, the way nf-dcqc runs it (as the
+calling user, in the working directory, with `std_out.txt`, `std_err.txt`
+and `exit_code.txt`), and checks the exit code of each case and, where it
+matters, the metrics:
+
+```
+docker build -f scrnaseq_qc_pipeline/checks/py_dcqc/<check>/Dockerfile -t <image> .
+python3 scrnaseq_qc_pipeline/checks/py_dcqc/<check>/test/smoke_test.py --image <image>
+```
+
+- Exit code: `0` every case passed, `1` a case failed (each case is
+  printed, with the check's stdout and stderr when it fails), `2` the image
+  doesn't exist.
+- Needs only Docker and Python 3 (standard library). The working folder is
+  made under the current directory and deleted afterwards (`--keep` keeps
+  it); run it from the repo root.
+- `kraken2_qc`'s test needs about 10 GB of memory for Kraken2's database.
+- Stdout is checked with the same rule py-dcqc uses: after exit 0 or 1 it
+  must be empty or one JSON object.
+
+The shared runner and input generators are in `py_dcqc/smoke_test_lib.py`.
+A new check adds `test/smoke_test.py` with a list of `Case`s, each giving
+its inputs and the expected exit code.
+
+| Check | Cases (expected exit code) |
+|---|---|
+| `fq_lint` | good pair (0), good single file (0), record whose quality is shorter than its sequence (1), good + truncated gzip (1), not gzip (1), good + missing mate (2) |
+| `fastqc` | good pair, with every module, the R1/R2 comparison and the MultiQC metrics present (0), identical reads, so modules FAIL (1), good + truncated gzip (1), not gzip (1), good + missing mate (2) |
+| `kraken2_qc` | good pair, with every read counted (0), good + truncated gzip (1), not gzip (1), good + missing mate (2) |
+| `matrix_content_qc` | good archive, with exact expected numbers (0), no counts (1), not an archive (1), missing file (2) |
+
 ## Decided: `fastqc`/`kraken2_qc`/`fastq_aggregate`/`multiqc` merged into `raw_read_qc`
 
 These four used to be separate checks. andrewelamb's PR #1 review
