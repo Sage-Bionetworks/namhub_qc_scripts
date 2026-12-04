@@ -4,4 +4,3 @@ __pycache__/
 output/
 .DS_Store
 test_data/
-smoke_test_*/
