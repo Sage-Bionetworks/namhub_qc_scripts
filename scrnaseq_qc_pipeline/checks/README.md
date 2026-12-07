@@ -80,7 +80,7 @@ to run them locally, build the image and give its name:
 DCQC_IMAGE=qc-fastqc pytest scrnaseq_qc_pipeline/checks/py_dcqc/fastqc/docker_test
 ```
 
-Without `DCQC_IMAGE`, they are skipped. `fastqc`'s image tests: good pair,
+Without `DCQC_IMAGE`, they are errors. `fastqc`'s image tests: good pair,
 with the MultiQC 1.14 metrics (0), good single file (0), identical reads
 (1), good + truncated gzip (1), not gzip (1), missing mate (2). Each run
 has a 600 s limit, so a FastQC hang is a failure.
