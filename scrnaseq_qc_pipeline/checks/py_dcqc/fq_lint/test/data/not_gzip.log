@@ -1,0 +1,10 @@
+[2m2026-12-07T17:59:57.892987Z[0m [32m INFO[0m [2mfq::commands::lint[0m[2m:[0m fq-lint start
+[2m2026-12-07T17:59:57.895690Z[0m [32m INFO[0m [2mfq::commands::lint[0m[2m:[0m validating single end read
+[2m2026-12-07T17:59:57.895758Z[0m [32m INFO[0m [2mfq::validators[0m[2m:[0m disabled validators: ["P001"]
+[2m2026-12-07T17:59:57.896303Z[0m [32m INFO[0m [2mfq::validators[0m[2m:[0m enabled single read validators: ["[S003] NameValidator", "[S004] CompleteValidator", "[S002] AlphabetValidator", "[S001] PlusLineValidator", "[S005] ConsistentSeqQualValidator", "[S006] QualityStringValidator"]
+[2m2026-12-07T17:59:57.896335Z[0m [32m INFO[0m [2mfq::validators[0m[2m:[0m enabled paired read validators: []
+[2m2026-12-07T17:59:57.896414Z[0m [32m INFO[0m [2mfq::commands::lint[0m[2m:[0m starting validation
+Error: I/O error
+
+Caused by:
+    invalid gzip header

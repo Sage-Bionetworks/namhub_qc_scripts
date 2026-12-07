@@ -1,0 +1,9 @@
+[2m2026-12-07T17:59:57.808466Z[0m [32m INFO[0m [2mfq::commands::lint[0m[2m:[0m fq-lint start
+[2m2026-12-07T17:59:57.813127Z[0m [32m INFO[0m [2mfq::commands::lint[0m[2m:[0m validating single end read
+[2m2026-12-07T17:59:57.813219Z[0m [32m INFO[0m [2mfq::validators[0m[2m:[0m disabled validators: ["P001"]
+[2m2026-12-07T17:59:57.814414Z[0m [32m INFO[0m [2mfq::validators[0m[2m:[0m enabled single read validators: ["[S003] NameValidator", "[S004] CompleteValidator", "[S002] AlphabetValidator", "[S001] PlusLineValidator", "[S005] ConsistentSeqQualValidator", "[S006] QualityStringValidator"]
+[2m2026-12-07T17:59:57.814461Z[0m [32m INFO[0m [2mfq::validators[0m[2m:[0m enabled paired read validators: []
+[2m2026-12-07T17:59:57.814555Z[0m [32m INFO[0m [2mfq::commands::lint[0m[2m:[0m starting validation
+[2m2026-12-07T17:59:57.816578Z[0m [31mERROR[0m [2mfq::commands::lint[0m[2m:[0m s.fastq.gz:6:1: [S005] ConsistentSeqQualValidator: sequence-quality scores lengths mismatch: expected 8, got 4
+[2m2026-12-07T17:59:57.816845Z[0m [32m INFO[0m [2mfq::commands::lint[0m[2m:[0m read 2 records
+[2m2026-12-07T17:59:57.817027Z[0m [32m INFO[0m [2mfq::commands::lint[0m[2m:[0m fq-lint end
