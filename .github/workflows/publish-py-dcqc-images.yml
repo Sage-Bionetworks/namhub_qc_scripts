@@ -21,100 +21,100 @@ env:
     scrnaseq_qc_pipeline/checks/py_dcqc
 
 jobs:
-  discover:
+  find-docker-folders:
     runs-on: ubuntu-latest
     outputs:
       # Only folders that have a test folder and a docker_test folder.
-      checks: ${{ steps.filter_docker.outputs.checks }}
+      docker_folders: ${{ steps.filter_docker.outputs.docker_folders }}
       image_prefix: ${{ steps.find.outputs.image_prefix }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Find Docker folders
+      - name: Find Docker Folders
         id: find
         run: |
           # If a directory has no Dockerfile, skip it. Do not loop over
           # the literal glob pattern.
           shopt -s nullglob
-          checks='[]'
+          docker_folders='[]'
           while IFS= read -r dir; do
             [ -z "$dir" ] && continue
             for dockerfile in "$dir"/*/Dockerfile; do
               name="$(basename "$(dirname "$dockerfile")")"
-              checks="$(jq -c --arg n "$name" --arg f "$dockerfile" \
-                '. + [{name: $n, file: $f}]' <<< "$checks")"
+              docker_folders="$(jq -c --arg n "$name" --arg f "$dockerfile" \
+                '. + [{name: $n, file: $f}]' <<< "$docker_folders")"
             done
           done <<< "$PY_DCQC_DIRS"
-          echo "Found: $checks"
-          if [ "$checks" = '[]' ]; then
+          echo "Found: $docker_folders"
+          if [ "$docker_folders" = '[]' ]; then
             echo "No Dockerfiles found in any of these directories:" >&2
             echo "$PY_DCQC_DIRS" >&2
             exit 1
           fi
-          echo "checks=$checks" >> "$GITHUB_OUTPUT"
+          echo "docker_folders=$docker_folders" >> "$GITHUB_OUTPUT"
           # GHCR image names must be lowercase.
           echo "image_prefix=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
       - name: Filter out folders missing test folder
         id: filter
         env:
-          CHECKS: ${{ steps.find.outputs.checks }}
+          DOCKER_FOLDERS: ${{ steps.find.outputs.docker_folders }}
         run: |
           # Publish only folders (the folder of the Dockerfile) that have
           # a test folder. Skip all others, with a warning.
           kept='[]'
-          while IFS= read -r check; do
-            file="$(jq -r '.file' <<< "$check")"
+          while IFS= read -r docker_folder; do
+            file="$(jq -r '.file' <<< "$docker_folder")"
             check_dir="$(dirname "$file")"
             if [ -d "$check_dir/test" ]; then
-              kept="$(jq -c --argjson c "$check" '. + [$c]' <<< "$kept")"
+              kept="$(jq -c --argjson c "$docker_folder" '. + [$c]' <<< "$kept")"
             else
               echo "::warning::Skipped $check_dir: it has a Dockerfile but no test folder."
             fi
-          done < <(jq -c '.[]' <<< "$CHECKS")
+          done < <(jq -c '.[]' <<< "$DOCKER_FOLDERS")
           echo "Kept: $kept"
           # An empty matrix is not valid, so stop here if no folders are left.
           if [ "$kept" = '[]' ]; then
             echo "No folder with a Dockerfile also has a test folder." >&2
             exit 1
           fi
-          echo "checks=$kept" >> "$GITHUB_OUTPUT"
+          echo "docker_folders=$kept" >> "$GITHUB_OUTPUT"
 
       - name: Filter out folders missing docker test folder
         id: filter_docker
         env:
-          CHECKS: ${{ steps.filter.outputs.checks }}
+          DOCKER_FOLDERS: ${{ steps.filter.outputs.docker_folders }}
         run: |
           # Publish only folders (the folder of the Dockerfile) that have
           # a docker_test folder. Skip all others, with a warning.
           kept='[]'
-          while IFS= read -r check; do
-            file="$(jq -r '.file' <<< "$check")"
+          while IFS= read -r docker_folder; do
+            file="$(jq -r '.file' <<< "$docker_folder")"
             check_dir="$(dirname "$file")"
             if [ -d "$check_dir/docker_test" ]; then
-              kept="$(jq -c --argjson c "$check" '. + [$c]' <<< "$kept")"
+              kept="$(jq -c --argjson c "$docker_folder" '. + [$c]' <<< "$kept")"
             else
               echo "::warning::Skipped $check_dir: it has a Dockerfile but no docker_test folder."
             fi
-          done < <(jq -c '.[]' <<< "$CHECKS")
+          done < <(jq -c '.[]' <<< "$DOCKER_FOLDERS")
           echo "Kept: $kept"
           # An empty matrix is not valid, so stop here if no folders are left.
           if [ "$kept" = '[]' ]; then
             echo "No folder with a Dockerfile also has a docker_test folder." >&2
             exit 1
           fi
-          echo "checks=$kept" >> "$GITHUB_OUTPUT"
+          echo "docker_folders=$kept" >> "$GITHUB_OUTPUT"
 
   # Run the tests in each check's test folder. If a test fails, no image
   # is published.
   test:
-    needs: discover
+    needs: find-docker-folders
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        check: ${{ fromJSON(needs.discover.outputs.checks) }}
+        docker_folder: ${{ fromJSON(needs.find-docker-folders.outputs.docker_folders) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -127,13 +127,13 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt pytest
 
-      - name: Test ${{ matrix.check.name }}
+      - name: Test ${{ matrix.docker_folder.name }}
         env:
-          FILE: ${{ matrix.check.file }}
+          FILE: ${{ matrix.docker_folder.file }}
         run: pytest "$(dirname "$FILE")/test"
 
   publish:
-    needs: [discover, test]
+    needs: [find-docker-folders, test]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -141,7 +141,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: ${{ fromJSON(needs.discover.outputs.checks) }}
+        docker_folder: ${{ fromJSON(needs.find-docker-folders.outputs.docker_folders) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -168,7 +168,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ${{ needs.discover.outputs.image_prefix }}/${{ matrix.check.name }}
+          images: ${{ needs.find-docker-folders.outputs.image_prefix }}/${{ matrix.docker_folder.name }}
           flavor: |
             latest=false
           tags: |
@@ -177,12 +177,12 @@ jobs:
 
       # Build the image into the local Docker image store only. It is pushed
       # after its tests pass.
-      - name: Build ${{ matrix.check.name }}
+      - name: Build ${{ matrix.docker_folder.name }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           # All py_dcqc images build from the repo root (see each Dockerfile header).
           context: .
-          file: ${{ matrix.check.file }}
+          file: ${{ matrix.docker_folder.file }}
           platforms: linux/amd64
           load: true
           push: false
@@ -199,10 +199,10 @@ jobs:
 
       # Run the tests in the docker_test folder against the image built
       # above. If a test fails, the image is not pushed.
-      - name: Test ${{ matrix.check.name }} image
+      - name: Test ${{ matrix.docker_folder.name }} image
         env:
-          NAME: ${{ matrix.check.name }}
-          FILE: ${{ matrix.check.file }}
+          NAME: ${{ matrix.docker_folder.name }}
+          FILE: ${{ matrix.docker_folder.file }}
           TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           image="$(head -n 1 <<< "$TAGS")"
@@ -210,12 +210,12 @@ jobs:
 
       # The build cache from the build step is used, so this does not
       # rebuild the image. It only pushes it.
-      - name: Push ${{ matrix.check.name }}
+      - name: Push ${{ matrix.docker_folder.name }}
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: ${{ matrix.check.file }}
+          file: ${{ matrix.docker_folder.file }}
           platforms: linux/amd64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
@@ -224,7 +224,7 @@ jobs:
       # Record what this job pushed, so the summary job can list it.
       - name: Record published image
         env:
-          NAME: ${{ matrix.check.name }}
+          NAME: ${{ matrix.docker_folder.name }}
           TAGS: ${{ steps.meta.outputs.tags }}
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
@@ -239,14 +239,14 @@ jobs:
       - name: Upload published image record
         uses: actions/upload-artifact@v4
         with:
-          name: published-${{ matrix.check.name }}
-          path: published/${{ matrix.check.name }}.txt
+          name: published-${{ matrix.docker_folder.name }}
+          path: published/${{ matrix.docker_folder.name }}.txt
           retention-days: 1
 
   summary:
-    needs: [discover, publish]
+    needs: [find-docker-folders, publish]
     # Run also when some publish jobs fail, so the list shows what did publish.
-    if: always() && needs.discover.result == 'success'
+    if: always() && needs.find-docker-folders.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Download published image records
@@ -261,11 +261,11 @@ jobs:
 
       - name: List published images
         env:
-          CHECKS: ${{ needs.discover.outputs.checks }}
+          DOCKER_FOLDERS: ${{ needs.find-docker-folders.outputs.docker_folders }}
         run: |
           shopt -s nullglob
           # Checks that were found but have no record did not publish.
-          missing="$(jq -r '.[].name' <<< "$CHECKS" | while IFS= read -r n; do
+          missing="$(jq -r '.[].name' <<< "$DOCKER_FOLDERS" | while IFS= read -r n; do
             [ -f "published/$n.txt" ] || echo "$n"
           done)"
           {
