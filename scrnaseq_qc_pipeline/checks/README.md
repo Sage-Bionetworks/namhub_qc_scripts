@@ -42,6 +42,42 @@ The matching py-dcqc test classes (`FqLintTest`, `FastqcTest`,
 metrics, and the `FastqSuite`/`CellrangerMatrixTarSuite` entries) are in
 `py_dcqc_integration/`, with a patch for py-dcqc.
 
+### Tests: `<check>/test/test_<check>.py` (pytest)
+
+Every folder in `py_dcqc/` that has a `Dockerfile` also has a `test/`
+folder with pytest tests for that check's `run.py`. They test the Python
+code only, with no Docker: each test calls the check's `main()` in a
+temporary working directory, with bare filenames as nf-dcqc passes them,
+and checks the exit code, the metrics and the reason. The images
+themselves are tested separately, once they're built. From the repo root:
+
+```
+pip install -r scrnaseq_qc_pipeline/checks/py_dcqc/requirements-test.txt
+pytest scrnaseq_qc_pipeline/checks/py_dcqc/fastqc     # one check
+pytest scrnaseq_qc_pipeline/checks/py_dcqc            # all of them
+```
+
+- The tools a check wraps (fq, FastQC, MultiQC, Kraken2) aren't installed
+  outside the images, so the tests replace those calls with the tool's
+  output recorded from the image, kept in `<check>/test/data/` (each test
+  module's docstring lists its files). `matrix_content_qc` is plain Python
+  and runs on matrices its tests write.
+- If a tool's version changes in a Dockerfile, re-record its outputs.
+- After exit 0 or 1, stdout must be empty or one JSON object: the rule
+  py-dcqc applies (anything else would be an ERROR there). Every test checks
+  this.
+
+The fixtures (`check`, `run_check`, `test_data`) are in
+`py_dcqc/conftest.py`; the helpers are in `py_dcqc/testing_helpers.py`. A new
+check adds `test/test_<check>.py` (the name must be unique across checks).
+
+| Check | Tests (expected exit code) |
+|---|---|
+| `fq_lint` | good pair (0), good single file (0), record whose quality is shorter than its sequence (1), good + truncated gzip (1), not gzip (1), missing mate (2), missing mate + the other's FAIL (2, both reasons), fq stopped by a signal (2), fq can't start (2), fq not installed (2), 3 files (2) |
+| `fastqc` | good pair, with all 10 modules, the R1/R2 comparison and the MultiQC metrics present (0), MultiQC run on FastQC's output, identical reads, so modules FAIL (1), good + truncated gzip (1), not gzip (1), missing mate (2), FastQC interrupted (2), MultiQC failing (0, error in the metrics), ENA registry comparison, unreadable ENA metadata (0, error in the metrics), FastQC not installed (2), 3 files (2) |
+| `kraken2_qc` | good pair, human and unclassified reads (0), expected species reported, expected species absent (0), good + truncated gzip (1), not gzip (1), Kraken2 rejecting a file (1), out of memory (2), stopped by a signal (2), missing mate (2), missing mate + the other's FAIL (2, both reasons), no database (2), Kraken2 not installed (2), 3 files (2) |
+| `matrix_content_qc` | good archive, with exact expected numbers (0), no counts (1), not an archive (1), missing file (2), the three files instead of an archive (0), unparseable matrix (1, empty metrics), CellRanger output class recorded, 2 files (2) |
+
 ## Decided: `fastqc`/`kraken2_qc`/`fastq_aggregate`/`multiqc` merged into `raw_read_qc`
 
 These four used to be separate checks. andrewelamb's PR #1 review
