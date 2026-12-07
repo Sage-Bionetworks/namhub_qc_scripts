@@ -201,12 +201,11 @@ jobs:
       # above. If a test fails, the image is not pushed.
       - name: Test ${{ matrix.docker_folder.name }} image
         env:
-          NAME: ${{ matrix.docker_folder.name }}
           FILE: ${{ matrix.docker_folder.file }}
           TAGS: ${{ steps.meta.outputs.tags }}
         run: |
-          image="$(head -n 1 <<< "$TAGS")"
-          pytest "$(dirname "$FILE")/docker_test" --image "$NAME=$image"
+          export DCQC_IMAGE="$(head -n 1 <<< "$TAGS")"
+          pytest "$(dirname "$FILE")/docker_test"
 
       # The build cache from the build step is used, so this does not
       # rebuild the image. It only pushes it.

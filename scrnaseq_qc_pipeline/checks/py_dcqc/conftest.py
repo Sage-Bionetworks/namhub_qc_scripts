@@ -8,6 +8,7 @@ relative to the working directory). No Docker is needed.
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -17,16 +18,15 @@ import pytest
 from dcqc_testing import Result, check_stdout, load_check
 
 
-def pytest_addoption(parser) -> None:
-    """Register --image NAME=IMAGE, which CI gives to the tests in each
-    check's docker_test/ folder (see publish-py-dcqc-images.yml)."""
-    parser.addoption(
-        "--image",
-        action="append",
-        default=[],
-        metavar="NAME=IMAGE",
-        help="Docker image to test for the check NAME. Can be repeated.",
-    )
+@pytest.fixture(scope="session")
+def image() -> str:
+    """The Docker image for the tests in a check's docker_test/ folder.
+    CI sets DCQC_IMAGE to the image it built (see
+    publish-py-dcqc-images.yml). If DCQC_IMAGE is not set, the test skips."""
+    name = os.environ.get("DCQC_IMAGE")
+    if not name:
+        pytest.skip("DCQC_IMAGE is not set")
+    return name
 
 
 def _test_dir(request) -> Path:

@@ -2,7 +2,7 @@
 
 CI runs them against the image it built, before it pushes the image:
 
-  pytest scrnaseq_qc_pipeline/checks/py_dcqc/fastqc/docker_test --image fastqc=IMAGE
+  DCQC_IMAGE=IMAGE pytest scrnaseq_qc_pipeline/checks/py_dcqc/fastqc/docker_test
 
 This is a placeholder until the real image tests are written.
 """
