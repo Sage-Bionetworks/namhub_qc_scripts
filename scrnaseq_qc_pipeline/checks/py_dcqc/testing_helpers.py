@@ -74,11 +74,17 @@ class ImageTimeout(Exception):
     """The container did not finish in time; it was removed."""
 
 
+class ImageRunError(Exception):
+    """docker run itself failed (for example, the image was not found)
+    before the container's script could write exit_code.txt."""
+
+
 def run_image(image: str, workdir: Path, args: list[str], timeout: float) -> Result:
     """Run /app/run.py in image the way nf-dcqc does: as the current user,
     with workdir mounted at the same path and as the working directory, and
     the exit code, stdout and stderr written to files by the container's own
-    shell. Raises ImageTimeout if it doesn't finish within timeout seconds."""
+    shell. Raises ImageTimeout if it doesn't finish within timeout seconds,
+    and ImageRunError, with docker's stderr, if docker run itself fails."""
     command = " ".join(shlex.quote(a) for a in ["python3", "/app/run.py", *args])
     script = f"( ({command}) > std_out.txt 2> std_err.txt; echo $? > exit_code.txt ) || true"
     name = f"dcqc-test-{uuid.uuid4().hex[:12]}"
@@ -92,6 +98,10 @@ def run_image(image: str, workdir: Path, args: list[str], timeout: float) -> Res
     except subprocess.TimeoutExpired as exc:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
         raise ImageTimeout(f"{image} did not finish within {timeout}s") from exc
+    except subprocess.CalledProcessError as exc:
+        raise ImageRunError(
+            f"docker run failed ({exc.returncode}): {exc.stderr.strip()}"
+        ) from exc
     return Result(
         exit_code=int((workdir / "exit_code.txt").read_text()),
         stdout=(workdir / "std_out.txt").read_text(),
