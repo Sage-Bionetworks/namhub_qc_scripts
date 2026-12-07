@@ -1,4 +1,4 @@
-name: Publish py-dcqc images to GHCR
+name: Test and publish images
 
 # For each directory in PY_DCQC_DIRS, each subdirectory with a Dockerfile is built and pushed to GHCR.
 # Full releases also get the "latest" tag. Pre-releases do not.
@@ -30,6 +30,7 @@ env:
 
 jobs:
   find-docker-folders:
+    name: Find docker folders
     runs-on: ubuntu-latest
     outputs:
       # Only folders that have a test folder and a docker_test folder.
@@ -117,6 +118,7 @@ jobs:
   # Run the tests in each check's test folder. If a test fails, no image
   # is published.
   test:
+    name: Unit tests (${{ matrix.docker_folder.name }})
     needs: find-docker-folders
     runs-on: ubuntu-latest
     strategy:
@@ -141,6 +143,8 @@ jobs:
         run: pytest "$(dirname "$FILE")/test"
 
   publish:
+    # Pull requests only build and test the image. Releases also push it.
+    name: ${{ github.event_name == 'release' && 'Build, test, and publish' || 'Build and test' }} image (${{ matrix.docker_folder.name }})
     needs: [find-docker-folders, test]
     runs-on: ubuntu-latest
     permissions:
@@ -258,6 +262,7 @@ jobs:
           retention-days: 1
 
   summary:
+    name: Summary
     needs: [find-docker-folders, publish]
     # Run also when some publish jobs fail, so the list shows what did publish.
     # Pull requests do not publish, so there is nothing to list.
