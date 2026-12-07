@@ -17,6 +17,18 @@ import pytest
 from dcqc_testing import Result, check_stdout, load_check
 
 
+def pytest_addoption(parser) -> None:
+    """Register --image NAME=IMAGE, which CI gives to the tests in each
+    check's docker_test/ folder (see publish-py-dcqc-images.yml)."""
+    parser.addoption(
+        "--image",
+        action="append",
+        default=[],
+        metavar="NAME=IMAGE",
+        help="Docker image to test for the check NAME. Can be repeated.",
+    )
+
+
 def _test_dir(request) -> Path:
     return Path(request.module.__file__).resolve().parent
 
