@@ -47,6 +47,21 @@ jobs:
       # "true" only for the full release with the highest version.
       is_latest: ${{ steps.latest.outputs.is_latest }}
     steps:
+      # The release tag is used without changes as the Docker image tag.
+      # Stop now, before the tests and builds, if Docker cannot use it.
+      - name: Check that the release tag is a valid Docker tag
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          # A Docker tag has 1 to 128 characters from [A-Za-z0-9_.-],
+          # and it cannot start with "." or "-".
+          if [[ ! "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+            echo "::error::Release tag '$TAG' is not a valid Docker tag. Use 1 to 128 characters from A-Z, a-z, 0-9, '_', '.', and '-', and do not start with '.' or '-' (for example v1.0.0)."
+            exit 1
+          fi
+          echo "Release tag $TAG is a valid Docker tag."
+
       - name: Checkout
         uses: actions/checkout@v4
 
