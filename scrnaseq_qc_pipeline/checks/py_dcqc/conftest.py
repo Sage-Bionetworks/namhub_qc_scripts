@@ -18,17 +18,6 @@ import pytest
 from dcqc_testing import Result, check_stdout, load_check
 
 
-@pytest.fixture(scope="session")
-def image() -> str:
-    """The Docker image for the tests in a check's docker_test/ folder.
-    CI sets DCQC_IMAGE to the image it built (see
-    publish-py-dcqc-images.yml). If DCQC_IMAGE is not set, the test skips."""
-    name = os.environ.get("DCQC_IMAGE")
-    if not name:
-        pytest.skip("DCQC_IMAGE is not set")
-    return name
-
-
 def _test_dir(request) -> Path:
     return Path(request.module.__file__).resolve().parent
 
