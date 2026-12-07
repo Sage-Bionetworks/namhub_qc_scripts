@@ -5,15 +5,21 @@
 runs the fastqc check's tests: they call its run.py main() directly, in a
 temporary working directory, the way nf-dcqc invokes it (bare filenames
 relative to the working directory). No Docker is needed.
+
+The tests in each check's docker_test/ folder use run_image instead: it
+runs the image named by the DCQC_IMAGE environment variable. If
+DCQC_IMAGE is not set, those tests are skipped.
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
+import dcqc_testing
 from dcqc_testing import Result, check_stdout, load_check
 
 
@@ -46,6 +52,27 @@ def run_check(check, tmp_path, monkeypatch, capsys):
         exit_code = check.main()
         out, err = capsys.readouterr()
         result = Result(exit_code, out, err)
+        check_stdout(result)
+        return result
+
+    return run
+
+
+@pytest.fixture
+def run_image(tmp_path):
+    """Run the DCQC_IMAGE image's run.py in tmp_path with these
+    command-line arguments, the way nf-dcqc runs it, and return its exit
+    code, stdout and stderr. Fails the test if the run takes longer than
+    timeout seconds."""
+    image = os.environ.get("DCQC_IMAGE")
+    if not image:
+        pytest.skip("DCQC_IMAGE is not set: no image to test")
+
+    def run(*args: str, timeout: float = 600) -> Result:
+        try:
+            result = dcqc_testing.run_image(image, tmp_path, list(args), timeout)
+        except dcqc_testing.ImageTimeout as exc:
+            pytest.fail(str(exc))
         check_stdout(result)
         return result
 

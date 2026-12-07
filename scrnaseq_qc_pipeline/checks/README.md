@@ -71,6 +71,20 @@ The fixtures (`check`, `run_check`, `test_data`) are in
 `py_dcqc/conftest.py`; the helpers are in `py_dcqc/dcqc_testing.py`. A new
 check adds `test/test_<check>.py` (the name must be unique across checks).
 
+Each check's `docker_test/` folder has tests for its built image. They
+write their input files, then run the real image on them the way nf-dcqc
+does (the `run_image` fixture). CI runs them before it pushes the image;
+to run them locally, build the image and give its name:
+
+```bash
+DCQC_IMAGE=qc-fastqc pytest scrnaseq_qc_pipeline/checks/py_dcqc/fastqc/docker_test
+```
+
+Without `DCQC_IMAGE`, they are skipped. `fastqc`'s image tests: good pair,
+with the MultiQC 1.14 metrics (0), good single file (0), identical reads
+(1), good + truncated gzip (1), not gzip (1), missing mate (2). Each run
+has a 600 s limit, so a FastQC hang is a failure.
+
 | Check | Tests (expected exit code) |
 |---|---|
 | `fq_lint` | good pair (0), good single file (0), record whose quality is shorter than its sequence (1), good + truncated gzip (1), not gzip (1), missing mate (2), missing mate + the other's FAIL (2, both reasons), fq stopped by a signal (2), fq can't start (2), fq not installed (2), 3 files (2) |
