@@ -2,6 +2,7 @@ name: Publish py-dcqc images to GHCR
 
 # For each directory in PY_DCQC_DIRS, each subdirectory with a Dockerfile is built and pushed to GHCR.
 # Full releases also get the "latest" tag. Pre-releases do not.
+# On pull requests, the images are built and tested, but they are not pushed.
 # Docker image names:
 # - ghcr.io/sage-bionetworks/namhub_qc_scripts/<folder_name>:<release_tag>
 # - example: ghcr.io/sage-bionetworks/namhub_qc_scripts/matrix_content_qc:v0.1.0
@@ -10,6 +11,13 @@ name: Publish py-dcqc images to GHCR
 on:
   release:
     types: [published]
+  # Build and test (but do not push) when a pull request changes the checks,
+  # so that a defect is found before the merge, not after the release.
+  pull_request:
+    paths:
+      - "scrnaseq_qc_pipeline/checks/**"
+      - "requirements.txt"
+      - ".github/workflows/publish-py-dcqc-images.yml"
 
 permissions:
   contents: read
@@ -158,6 +166,7 @@ jobs:
           df -h
 
       - name: Log in to GHCR
+        if: github.event_name == 'release'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -171,9 +180,12 @@ jobs:
           images: ${{ needs.find-docker-folders.outputs.image_prefix }}/${{ matrix.docker_folder.name }}
           flavor: |
             latest=false
+          # On a pull request there is no release, so use a pr-<number> tag.
+          # That image stays in the local Docker image store only.
           tags: |
-            type=raw,value=${{ github.event.release.tag_name }}
-            type=raw,value=latest,enable=${{ !github.event.release.prerelease }}
+            type=raw,value=${{ github.event.release.tag_name }},enable=${{ github.event_name == 'release' }}
+            type=raw,value=latest,enable=${{ github.event_name == 'release' && !github.event.release.prerelease }}
+            type=ref,event=pr
 
       # Build the image into the local Docker image store only. It is pushed
       # after its tests pass.
@@ -208,8 +220,9 @@ jobs:
           pytest "$(dirname "$FILE")/docker_test"
 
       # The build cache from the build step is used, so this does not
-      # rebuild the image. It only pushes it.
+      # rebuild the image. It only pushes it. Pull requests do not push.
       - name: Push ${{ matrix.docker_folder.name }}
+        if: github.event_name == 'release'
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -222,6 +235,7 @@ jobs:
 
       # Record what this job pushed, so the summary job can list it.
       - name: Record published image
+        if: github.event_name == 'release'
         env:
           NAME: ${{ matrix.docker_folder.name }}
           TAGS: ${{ steps.meta.outputs.tags }}
@@ -236,6 +250,7 @@ jobs:
           cat "published/$NAME.txt"
 
       - name: Upload published image record
+        if: github.event_name == 'release'
         uses: actions/upload-artifact@v4
         with:
           name: published-${{ matrix.docker_folder.name }}
@@ -245,7 +260,8 @@ jobs:
   summary:
     needs: [find-docker-folders, publish]
     # Run also when some publish jobs fail, so the list shows what did publish.
-    if: always() && needs.find-docker-folders.result == 'success'
+    # Pull requests do not publish, so there is nothing to list.
+    if: always() && github.event_name == 'release' && needs.find-docker-folders.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Download published image records
