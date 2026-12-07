@@ -24,16 +24,17 @@ jobs:
   discover:
     runs-on: ubuntu-latest
     outputs:
-      checks: ${{ steps.find.outputs.checks }}
+      # Only folders that have a test folder.
+      checks: ${{ steps.filter.outputs.checks }}
       image_prefix: ${{ steps.find.outputs.image_prefix }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Find check folders
+      - name: Find Docker folders
         id: find
         run: |
-          # If a directory has no Dockerfiles, skip it. Do not loop over
+          # If a directory has no Dockerfile, skip it. Do not loop over
           # the literal glob pattern.
           shopt -s nullglob
           checks='[]'
@@ -55,8 +56,59 @@ jobs:
           # GHCR image names must be lowercase.
           echo "image_prefix=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
-  publish:
+      - name: Remove folders without tests
+        id: filter
+        env:
+          CHECKS: ${{ steps.find.outputs.checks }}
+        run: |
+          # Publish only folders (the folder of the Dockerfile) that have
+          # a test folder. Skip all others, with a warning.
+          kept='[]'
+          while IFS= read -r check; do
+            file="$(jq -r '.file' <<< "$check")"
+            check_dir="$(dirname "$file")"
+            if [ -d "$check_dir/test" ]; then
+              kept="$(jq -c --argjson c "$check" '. + [$c]' <<< "$kept")"
+            else
+              echo "::warning::Skipped $check_dir: it has a Dockerfile but no test folder."
+            fi
+          done < <(jq -c '.[]' <<< "$CHECKS")
+          echo "Kept: $kept"
+          # An empty matrix is not valid, so stop here if no folders are left.
+          if [ "$kept" = '[]' ]; then
+            echo "No folder with a Dockerfile also has a test folder." >&2
+            exit 1
+          fi
+          echo "checks=$kept" >> "$GITHUB_OUTPUT"
+
+  # Run the tests in each check's test folder. If a test fails, no image
+  # is published.
+  test:
     needs: discover
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        check: ${{ fromJSON(needs.discover.outputs.checks) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt pytest
+
+      - name: Test ${{ matrix.check.name }}
+        env:
+          FILE: ${{ matrix.check.file }}
+        run: pytest "$(dirname "$FILE")/test"
+
+  publish:
+    needs: [discover, test]
     runs-on: ubuntu-latest
     permissions:
       contents: read
