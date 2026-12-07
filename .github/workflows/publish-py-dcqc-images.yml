@@ -12,13 +12,16 @@ name: Test and publish images
 on:
   release:
     types: [published]
-  # Build and test (but do not push) when a pull request changes the checks,
-  # so that a defect is found before the merge, not after the release.
+  # Build and test (but do not push) on pull requests, so that a defect is
+  # found before the merge, not after the release.
+  # This list skips only paths that the images do not use. Do not change it to
+  # an include list: the Dockerfiles COPY shared modules from outside checks/,
+  # and an include list can easily miss a new shared file.
   pull_request:
-    paths:
-      - "scrnaseq_qc_pipeline/checks/**"
-      - "requirements.txt"
-      - ".github/workflows/publish-py-dcqc-images.yml"
+    paths-ignore:
+      - "atacseq_qc_pipeline/**"
+      - "rnaseq_qc_pipeline/**"
+      - "**.md"
 
 # Each release has its own group, so that a release run is never cancelled.
 # The "sort -V" check in the workflow controls which release gets the
