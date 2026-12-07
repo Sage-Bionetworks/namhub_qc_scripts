@@ -24,8 +24,8 @@ jobs:
   discover:
     runs-on: ubuntu-latest
     outputs:
-      # Only folders that have a test folder.
-      checks: ${{ steps.filter.outputs.checks }}
+      # Only folders that have a test folder and a docker_test folder.
+      checks: ${{ steps.filter_docker.outputs.checks }}
       image_prefix: ${{ steps.find.outputs.image_prefix }}
     steps:
       - name: Checkout
@@ -77,6 +77,31 @@ jobs:
           # An empty matrix is not valid, so stop here if no folders are left.
           if [ "$kept" = '[]' ]; then
             echo "No folder with a Dockerfile also has a test folder." >&2
+            exit 1
+          fi
+          echo "checks=$kept" >> "$GITHUB_OUTPUT"
+
+      - name: Remove folders without Docker tests
+        id: filter_docker
+        env:
+          CHECKS: ${{ steps.filter.outputs.checks }}
+        run: |
+          # Publish only folders (the folder of the Dockerfile) that have
+          # a docker_test folder. Skip all others, with a warning.
+          kept='[]'
+          while IFS= read -r check; do
+            file="$(jq -r '.file' <<< "$check")"
+            check_dir="$(dirname "$file")"
+            if [ -d "$check_dir/docker_test" ]; then
+              kept="$(jq -c --argjson c "$check" '. + [$c]' <<< "$kept")"
+            else
+              echo "::warning::Skipped $check_dir: it has a Dockerfile but no docker_test folder."
+            fi
+          done < <(jq -c '.[]' <<< "$CHECKS")
+          echo "Kept: $kept"
+          # An empty matrix is not valid, so stop here if no folders are left.
+          if [ "$kept" = '[]' ]; then
+            echo "No folder with a Dockerfile also has a docker_test folder." >&2
             exit 1
           fi
           echo "checks=$kept" >> "$GITHUB_OUTPUT"
@@ -150,11 +175,45 @@ jobs:
             type=raw,value=${{ github.event.release.tag_name }}
             type=raw,value=latest,enable=${{ !github.event.release.prerelease }}
 
-      - name: Build and push ${{ matrix.check.name }}
-        id: build
+      # Build the image into the local Docker image store only. It is pushed
+      # after its tests pass.
+      - name: Build ${{ matrix.check.name }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           # All py_dcqc images build from the repo root (see each Dockerfile header).
+          context: .
+          file: ${{ matrix.check.file }}
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install test dependencies
+        run: pip install -r requirements.txt pytest
+
+      # Run the tests in the docker_test folder against the image built
+      # above. If a test fails, the image is not pushed.
+      - name: Test ${{ matrix.check.name }} image
+        env:
+          NAME: ${{ matrix.check.name }}
+          FILE: ${{ matrix.check.file }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          image="$(head -n 1 <<< "$TAGS")"
+          pytest "$(dirname "$FILE")/docker_test" --image "$NAME=$image"
+
+      # The build cache from the build step is used, so this does not
+      # rebuild the image. It only pushes it.
+      - name: Push ${{ matrix.check.name }}
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
           context: .
           file: ${{ matrix.check.file }}
           platforms: linux/amd64
@@ -167,7 +226,7 @@ jobs:
         env:
           NAME: ${{ matrix.check.name }}
           TAGS: ${{ steps.meta.outputs.tags }}
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.push.outputs.digest }}
         run: |
           mkdir -p published
           {
