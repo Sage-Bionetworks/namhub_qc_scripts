@@ -7,7 +7,7 @@ CI runs them against the image it built, before it pushes the image:
 
 Each test writes its FASTQ files, then runs the image on them the way
 nf-dcqc does (see run_image in ../../conftest.py), with the real FastQC and
-MultiQC. Without DCQC_IMAGE, the tests are skipped.
+MultiQC. Without DCQC_IMAGE, the tests are errors.
 
 The test/ unit tests replace FastQC and MultiQC with recorded output, so
 these tests are the only ones that find problems in the image itself: a
