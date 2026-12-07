@@ -56,7 +56,7 @@ jobs:
           # GHCR image names must be lowercase.
           echo "image_prefix=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
-      - name: Remove folders without tests
+      - name: Filter out folders missing test folder
         id: filter
         env:
           CHECKS: ${{ steps.find.outputs.checks }}
@@ -81,7 +81,7 @@ jobs:
           fi
           echo "checks=$kept" >> "$GITHUB_OUTPUT"
 
-      - name: Remove folders without Docker tests
+      - name: Filter out folders missing docker test folder
         id: filter_docker
         env:
           CHECKS: ${{ steps.filter.outputs.checks }}
