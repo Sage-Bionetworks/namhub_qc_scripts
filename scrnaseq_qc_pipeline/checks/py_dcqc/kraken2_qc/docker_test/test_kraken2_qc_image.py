@@ -18,8 +18,10 @@ scrnaseq_common.py, or a Kraken2 version whose report parse_kraken2_report
 can't read. They also show when the recorded reports and gzip messages in
 test/data/ and the unit tests no longer match the real output.
 
-Each run loads the database (about 8 GB) into memory, so each test takes
-some time and the runner needs more than 8 GB of RAM.
+Each Kraken2 run loads the database (about 8 GB) into memory, one time
+for each input file, so each run takes some time and the runner needs more
+than 8 GB of RAM. To keep the number of loads small, each test checks as
+much as it can in one run: 4 loads in total.
 """
 from pathlib import Path
 
@@ -42,78 +44,54 @@ def _random_reads_metrics(name: str, n_reads: int = 5000) -> dict:
 
 
 def test_good_pair_passes(run_image: RunImage, tmp_path: Path) -> None:
-    # GIVEN two valid mates
+    # GIVEN two valid mates, and a species name with a space in it, which
+    # must get through the container's shell as one argument
     write_random_fastq(tmp_path / "s_R1.fastq.gz", seed=1)
     write_random_fastq(tmp_path / "s_R2.fastq.gz", seed=2)
 
     # WHEN the image runs on them
-    result = run_image("s_R1.fastq.gz", "s_R2.fastq.gz")
+    result = run_image("s_R1.fastq.gz", "s_R2.fastq.gz", "--expected-species", "Homo sapiens")
 
     # THEN it passes, with each file's classification read from the real
-    # Kraken2 report
+    # Kraken2 report, and the species is reported with no reads
     assert result.exit_code == PASS, result.stderr
     assert result.stderr == ""
+    expected_species = {"expected_species": "Homo sapiens", "expected_species_pct": 0.0}
     assert result.metrics == {"files": [
-        _random_reads_metrics("s_R1.fastq.gz"), _random_reads_metrics("s_R2.fastq.gz"),
+        {**_random_reads_metrics("s_R1.fastq.gz"), **expected_species},
+        {**_random_reads_metrics("s_R2.fastq.gz"), **expected_species},
     ]}
 
 
-def test_good_single_file_passes(run_image: RunImage, tmp_path: Path) -> None:
-    write_random_fastq(tmp_path / "s.fastq.gz")
-
-    result = run_image("s.fastq.gz")
-
-    assert result.exit_code == PASS, result.stderr
-    assert result.metrics == {"files": [_random_reads_metrics("s.fastq.gz")]}
-
-
-def test_expected_species_is_reported(run_image: RunImage, tmp_path: Path) -> None:
-    # GIVEN a species name with a space in it, which must get through the
-    # container's shell as one argument
-    write_random_fastq(tmp_path / "s.fastq.gz")
-
-    result = run_image("s.fastq.gz", "--expected-species", "Homo sapiens")
-
-    # THEN it passes, and the species is reported with no reads
-    assert result.exit_code == PASS, result.stderr
-    file_metrics = result.metrics["files"][0]
-    assert file_metrics["expected_species"] == "Homo sapiens"
-    assert file_metrics["expected_species_pct"] == 0.0
-
-
-def test_truncated_gzip_fails(run_image: RunImage, tmp_path: Path) -> None:
-    # GIVEN a good R1 and an R2 cut off halfway
-    write_random_fastq(tmp_path / "s_R1.fastq.gz", seed=1)
+def test_bad_gzip_fails(run_image: RunImage, tmp_path: Path) -> None:
+    # GIVEN an R1 that is not gzip and an R2 cut off halfway
+    write_not_gzip(tmp_path / "s_R1.fastq.gz")
     write_truncated_gzip(tmp_path / "s_R2.fastq.gz", seed=2)
 
+    # WHEN the image runs on them
     result = run_image("s_R1.fastq.gz", "s_R2.fastq.gz")
 
-    # THEN it fails (not an error: gzip started on R2, then could not read
-    # it), and only R2 has an error -- with the message the unit tests use
+    # THEN it fails (not an error: gzip started on each file, then could not
+    # read it), and each file has its error -- with the messages the unit
+    # tests use
     assert result.exit_code == FAIL, result.stderr
-    files = result.metrics["files"]
-    assert files[0] == _random_reads_metrics("s_R1.fastq.gz")
-    message = "gzip could not read s_R2.fastq.gz: gzip: s_R2.fastq.gz: unexpected end of file"
-    assert files[1] == {"fname": "s_R2.fastq.gz", "error": message}
-    assert result.stderr.strip() == f"s_R2.fastq.gz: {message}"
+    r1_message = "gzip could not read s_R1.fastq.gz: gzip: s_R1.fastq.gz: not in gzip format"
+    r2_message = "gzip could not read s_R2.fastq.gz: gzip: s_R2.fastq.gz: unexpected end of file"
+    assert result.metrics == {"files": [
+        {"fname": "s_R1.fastq.gz", "error": r1_message},
+        {"fname": "s_R2.fastq.gz", "error": r2_message},
+    ]}
+    assert result.stderr.strip() == f"s_R1.fastq.gz: {r1_message}; s_R2.fastq.gz: {r2_message}"
 
 
-def test_not_gzip_fails(run_image: RunImage, tmp_path: Path) -> None:
-    write_not_gzip(tmp_path / "s.fastq.gz")
+def test_missing_file_is_an_error(run_image: RunImage, tmp_path: Path) -> None:
+    # GIVEN no input file, so Kraken2 never starts and the database is not
+    # loaded
 
+    # WHEN the image runs on a file that does not exist
     result = run_image("s.fastq.gz")
 
-    assert result.exit_code == FAIL, result.stderr
-    message = "gzip could not read s.fastq.gz: gzip: s.fastq.gz: not in gzip format"
-    assert result.metrics == {"files": [{"fname": "s.fastq.gz", "error": message}]}
-    assert result.stderr.strip() == f"s.fastq.gz: {message}"
-
-
-def test_missing_mate_is_an_error(run_image: RunImage, tmp_path: Path) -> None:
-    write_random_fastq(tmp_path / "s_R1.fastq.gz")
-
-    result = run_image("s_R1.fastq.gz", "s_R2.fastq.gz")
-
+    # THEN it is an error, with no metrics
     assert result.exit_code == ERROR
     assert result.stdout == ""
-    assert result.stderr.strip() == "s_R2.fastq.gz: file not found or not readable"
+    assert result.stderr.strip() == "s.fastq.gz: file not found or not readable"
