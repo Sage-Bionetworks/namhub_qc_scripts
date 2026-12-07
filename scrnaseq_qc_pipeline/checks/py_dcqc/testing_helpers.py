@@ -21,6 +21,7 @@ import shlex
 import subprocess
 import tarfile
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -37,6 +38,10 @@ class Result:
     @property
     def metrics(self) -> dict:
         return json.loads(self.stdout)
+
+
+# The run_image fixture in conftest.py: run(*args, timeout=600) -> Result.
+RunImage = Callable[..., Result]
 
 
 def load_check(check_dir: Path) -> ModuleType:
@@ -135,6 +140,12 @@ def write_identical_fastq(path: Path, n_reads: int = 500) -> Path:
     qualities as Illumina 1.5 Q9, so the quality modules FAIL too."""
     sequence = "ACGTTGCAAGCTTCGAGCTAGGCTA" * 3
     return _write_fastq_gz(path, [(sequence, "I" * len(sequence))] * n_reads)
+
+
+def write_bad_record_fastq(path: Path) -> Path:
+    """A gzip FASTQ of 2 records; the second record's quality string is
+    shorter than its sequence, as in fq_lint/test/data/bad_record.log."""
+    return _write_fastq_gz(path, [("ACGTACGT", "I" * 8), ("ACGTACGT", "I" * 4)])
 
 
 def write_truncated_gzip(path: Path, seed: int = 0) -> Path:

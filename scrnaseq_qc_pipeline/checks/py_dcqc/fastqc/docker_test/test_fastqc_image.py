@@ -15,22 +15,18 @@ missing tool or file, a MultiQC version whose output read_multiqc_data
 can't read, or FastQC hanging with no font (the timeout makes that a
 failure).
 """
-from collections.abc import Callable
 from pathlib import Path
 
 from testing_helpers import (
     ERROR,
     FAIL,
     PASS,
-    Result,
+    RunImage,
     write_identical_fastq,
     write_not_gzip,
     write_random_fastq,
     write_truncated_gzip,
 )
-
-# The run_image fixture: run(*args, timeout=600) -> Result.
-RunImage = Callable[..., Result]
 
 CANNOT_PROCESS = "FastQC could not process the file: "
 

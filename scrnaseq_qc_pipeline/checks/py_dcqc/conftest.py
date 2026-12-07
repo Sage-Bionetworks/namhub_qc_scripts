@@ -21,7 +21,7 @@ from types import ModuleType
 import pytest
 
 import testing_helpers
-from testing_helpers import Result, check_stdout, load_check
+from testing_helpers import Result, RunImage, check_stdout, load_check
 
 
 def _test_dir(request: pytest.FixtureRequest) -> Path:
@@ -65,7 +65,7 @@ def run_check(
 
 
 @pytest.fixture
-def run_image(tmp_path: Path) -> Callable[..., Result]:
+def run_image(tmp_path: Path) -> RunImage:
     """Run the DCQC_IMAGE image's run.py in tmp_path with these
     command-line arguments and return its exit
     code, stdout and stderr. The test is an error if DCQC_IMAGE is not
