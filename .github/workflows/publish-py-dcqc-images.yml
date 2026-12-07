@@ -20,11 +20,12 @@ on:
       - "requirements.txt"
       - ".github/workflows/publish-py-dcqc-images.yml"
 
-# Release runs share one group, so that two publish runs cannot race to set
-# the "latest" tag. A release run is never cancelled.
+# Each release has its own group, so that a release run is never cancelled.
+# The "sort -V" check in the workflow controls which release gets the
+# "latest" tag.
 # Each pull request has its own group. A new push cancels the older run.
 concurrency:
-  group: ${{ github.event_name == 'release' && 'publish-py-dcqc-images-release' || format('publish-py-dcqc-images-pr-{0}', github.ref) }}
+  group: ${{ github.event_name == 'release' && format('publish-py-dcqc-images-release-{0}', github.event.release.tag_name) || format('publish-py-dcqc-images-pr-{0}', github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
