@@ -1,2 +1,7 @@
-# For the tests in each check's test/ folder (see ../README.md). They also need Docker.
+# For the tests in each check's test/ folder (see ../README.md): pytest, plus
+# the Python packages the checks import. numpy and scipy match the
+# matrix_content_qc image, requests the fastqc image's conda lock.
 pytest==9.2.0
+numpy==2.5.4
+scipy==1.18.1
+requests==2.34.2

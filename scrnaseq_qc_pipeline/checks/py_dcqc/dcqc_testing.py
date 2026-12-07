@@ -1,27 +1,30 @@
-"""Helpers for the pytest tests in each check's test/ folder: run a check
-image the way nf-dcqc does, and write small test inputs.
+"""Helpers for the pytest tests in each check's test/ folder.
 
-The fixtures that build the image and run it are in conftest.py.
+The tests call each check's run.py main() directly -- no Docker. Calls to
+the tool a check wraps (fq, FastQC, MultiQC, Kraken2) are replaced with
+that tool's output as recorded from the check's image, kept in the check's
+test/data/ folder. The images themselves are tested separately, after
+they're built.
+
+The fixtures (check, run_check, test_data) are in conftest.py.
 """
 from __future__ import annotations
 
 import gzip
+import importlib.util
 import io
 import json
-import os
-import random
-import subprocess
 import tarfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional
+from types import ModuleType
 
 PASS, FAIL, ERROR = 0, 1, 2
 
 
 @dataclass
 class Result:
-    exit_code: Optional[int]
+    exit_code: int
     stdout: str
     stderr: str
 
@@ -30,67 +33,37 @@ class Result:
         return json.loads(self.stdout)
 
 
-def run_image(image: str, workdir: Path, filenames: List[str]) -> Result:
-    """Run /app/run.py in the image exactly as nf-dcqc does: as the calling
-    user, in the working directory, with stdout, stderr and the exit code
-    written to std_out.txt, std_err.txt and exit_code.txt.
+def load_check(check_dir: Path) -> ModuleType:
+    """Import <check_dir>/run.py as module "<check>_run" (each check's file
+    is called run.py, so they need distinct module names)."""
+    spec = importlib.util.spec_from_file_location(f"{check_dir.name}_run", check_dir / "run.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
-    After exit 0 or 1, stdout must be empty or one JSON object -- the rule
-    py-dcqc's compute_status_with_json_metrics applies; anything else would
-    be an ERROR there."""
-    workdir = workdir.resolve()
-    command = " ".join(["python3", "/app/run.py", *(f"'{name}'" for name in filenames)])
-    wrapped = f"( ({command}) > std_out.txt 2> std_err.txt; echo $? > exit_code.txt ) || true"
-    user = f"{os.getuid()}:{os.getgid()}"
-    subprocess.run(
-        ["docker", "run", "--rm", "-u", user, "-v", f"{workdir}:{workdir}", "-w", str(workdir),
-         image, "/bin/bash", "-euo", "pipefail", "-c", wrapped],
-        check=True, capture_output=True,
-    )
 
-    def read(name: str) -> str:
-        path = workdir / name
-        return path.read_text() if path.exists() else ""
-
-    code = read("exit_code.txt").strip()
-    result = Result(int(code) if code.isdigit() else None, read("std_out.txt"), read("std_err.txt"))
+def check_stdout(result: Result) -> None:
+    """After exit 0 or 1, stdout must be empty or one JSON object -- the
+    rule py-dcqc's compute_status_with_json_metrics applies; anything else
+    would be an ERROR there."""
     if result.exit_code in (PASS, FAIL) and result.stdout.strip():
         try:
             is_object = isinstance(result.metrics, dict)
         except ValueError:
             is_object = False
-        assert is_object, f"stdout is neither empty nor one JSON object (py-dcqc would report ERROR):\n{result.stdout[:500]}"
-    return result
+        assert is_object, (
+            f"stdout is neither empty nor one JSON object (py-dcqc would report ERROR):\n{result.stdout[:500]}"
+        )
 
 
-# --- Input generators -------------------------------------------------------
+# --- Input files ------------------------------------------------------------
 
 
-def write_fastq_gz(path: Path, n_reads: int = 500, read_len: int = 75, seed: int = 1,
-                   mate: Optional[int] = None) -> Path:
-    """Random reads with Phred+33 qualities Q30-Q40. With mate=1/2, read
-    names get /1, /2.
-
-    The qualities include '?' (Q30), below '@': with only high characters
-    such as all 'I', FastQC guesses the old Phred+64 encoding and reads them
-    as Q9. FastQC calls any sequence over 0.1% of the reads overrepresented,
-    so use at least 1000 reads where that module should pass."""
-    rng = random.Random(seed)
-    suffix = f"/{mate}" if mate else ""
-    with gzip.open(path, "wt") as fh:
-        for i in range(n_reads):
-            seq = "".join(rng.choice("ACGT") for _ in range(read_len))
-            qual = "".join(rng.choice("?@ABCDEFGHI") for _ in range(read_len))
-            fh.write(f"@read{i}{suffix}\n{seq}\n+\n{qual}\n")
-    return path
-
-
-def write_truncated_gz(source: Path, path: Path) -> Path:
-    """A copy of a .gz file with its second half cut off, so gzip reports an
-    unexpected end of file."""
-    data = source.read_bytes()
-    path.write_bytes(data[: len(data) // 2])
-    return path
+def touch(*paths: Path) -> None:
+    """Placeholder input files: checks whose tool is replaced only need
+    their inputs to exist and be readable."""
+    for path in paths:
+        path.write_bytes(b"")
 
 
 def write_not_gzip(path: Path) -> Path:
