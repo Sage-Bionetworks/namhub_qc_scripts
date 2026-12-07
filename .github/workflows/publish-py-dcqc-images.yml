@@ -188,7 +188,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install dependencies
-        run: pip install -r requirements.txt pytest
+        run: pip install -r scrnaseq_qc_pipeline/checks/py_dcqc/requirements-test.txt
 
       - name: Test ${{ matrix.docker_folder.name }}
         env:
@@ -264,7 +264,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install test dependencies
-        run: pip install -r requirements.txt pytest
+        run: pip install -r scrnaseq_qc_pipeline/checks/py_dcqc/requirements-test.txt
 
       # Run the tests in the docker_test folder against the image built
       # above. If a test fails, the image is not pushed.
