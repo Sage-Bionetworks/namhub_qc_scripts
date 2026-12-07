@@ -92,6 +92,19 @@ has a 600 s limit, so a FastQC hang is a failure.
 | `kraken2_qc` | good pair, human and unclassified reads (0), expected species reported, expected species absent (0), good + truncated gzip (1), not gzip (1), Kraken2 rejecting a file (1), out of memory (2), stopped by a signal (2), missing mate (2), missing mate + the other's FAIL (2, both reasons), no database (2), Kraken2 not installed (2), 3 files (2) |
 | `matrix_content_qc` | good archive, with exact expected numbers (0), no counts (1), not an archive (1), missing file (2), the three files instead of an archive (0), unparseable matrix (1, empty metrics), CellRanger output class recorded, 2 files (2) |
 
+### Published images
+
+`.github/workflows/publish-py-dcqc-images.yml` builds one image for each
+folder with a `Dockerfile` in the directories listed in `PY_DCQC_DIRS`.
+The image name is the folder name only, for example
+`ghcr.io/sage-bionetworks/namhub_qc_scripts/fastqc:<release_tag>`. The
+parent directory is not part of the name.
+
+Thus, each check folder name must be unique across all `PY_DCQC_DIRS`
+directories. If two directories have a folder with the same name, the
+workflow stops in the "Find Docker Folders" step and shows the duplicate
+names. To fix it, rename one of the folders.
+
 ## Decided: `fastqc`/`kraken2_qc`/`fastq_aggregate`/`multiqc` merged into `raw_read_qc`
 
 These four used to be separate checks. andrewelamb's PR #1 review

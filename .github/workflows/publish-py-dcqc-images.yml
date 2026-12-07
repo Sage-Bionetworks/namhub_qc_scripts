@@ -61,6 +61,16 @@ jobs:
             echo "$PY_DCQC_DIRS" >&2
             exit 1
           fi
+          # The image name and the artifact name use only the folder name.
+          # Two folders with the same name in different PY_DCQC_DIRS
+          # directories would push to the same image, so stop here.
+          dups="$(jq -r 'group_by(.name) | map(select(length > 1) | .[0].name) | .[]' <<< "$docker_folders")"
+          if [ -n "$dups" ]; then
+            echo "These check names occur in more than one PY_DCQC_DIRS directory:" >&2
+            echo "$dups" >&2
+            echo "Each check folder name must be unique, because it is the image name." >&2
+            exit 1
+          fi
           echo "docker_folders=$docker_folders" >> "$GITHUB_OUTPUT"
           # GHCR image names must be lowercase.
           echo "image_prefix=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
