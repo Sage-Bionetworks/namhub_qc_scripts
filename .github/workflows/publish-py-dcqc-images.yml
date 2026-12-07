@@ -276,19 +276,23 @@ jobs:
           export DCQC_IMAGE="$(head -n 1 <<< "$TAGS")"
           pytest "$(dirname "$FILE")/docker_test"
 
-      # The build cache from the build step is used, so this does not
-      # rebuild the image. It only pushes it. Pull requests do not push.
+      # Push the exact image that was tested. Do not build again, because a
+      # second build can make a different image. Pull requests do not push.
       - name: Push ${{ matrix.docker_folder.name }}
         if: github.event_name == 'release'
         id: push
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: ${{ matrix.docker_folder.file }}
-          platforms: linux/amd64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          first_tag=""
+          while IFS= read -r tag; do
+            [ -n "$tag" ] || continue
+            docker push "$tag"
+            [ -n "$first_tag" ] || first_tag="$tag"
+          done <<< "$TAGS"
+          # RepoDigests has the form <repo>@sha256:...; keep only the digest.
+          repo_digest="$(docker inspect --format='{{index .RepoDigests 0}}' "$first_tag")"
+          echo "digest=${repo_digest#*@}" >> "$GITHUB_OUTPUT"
 
       # Record what this job pushed, so the summary job can list it.
       - name: Record published image
