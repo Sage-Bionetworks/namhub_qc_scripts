@@ -14,7 +14,7 @@ from types import ModuleType
 
 import pytest
 
-from dcqc_testing import Result, check_stdout, load_check
+from testing_helpers import Result, check_stdout, load_check
 
 
 def _test_dir(request) -> Path:

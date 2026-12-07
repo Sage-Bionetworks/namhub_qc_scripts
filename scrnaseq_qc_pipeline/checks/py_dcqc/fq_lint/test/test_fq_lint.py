@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from dcqc_testing import ERROR, FAIL, PASS, touch
+from testing_helpers import ERROR, FAIL, PASS, touch
 
 
 @pytest.fixture

@@ -7,7 +7,7 @@ replaced: each test writes a small matrix and runs the check on it.
 import gzip
 import tarfile
 
-from dcqc_testing import ERROR, FAIL, PASS, write_matrix_tar, write_not_gzip
+from testing_helpers import ERROR, FAIL, PASS, write_matrix_tar, write_not_gzip
 
 # 3 genes (MT-CO1, GAPDH, ACTB) x 3 barcodes. Barcode UMI totals: 12, 5, 3.
 GOOD_COUNTS = {(0, 0): 2, (1, 0): 10, (2, 1): 5, (1, 2): 3}
