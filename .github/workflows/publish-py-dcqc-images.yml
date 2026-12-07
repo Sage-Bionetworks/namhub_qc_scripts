@@ -1,7 +1,8 @@
 name: Test and publish images
 
 # For each directory in PY_DCQC_DIRS, each subdirectory with a Dockerfile is built and pushed to GHCR.
-# Full releases also get the "latest" tag. Pre-releases do not.
+# The full release with the highest version also gets the "latest" tag.
+# Pre-releases and patches to older release lines do not.
 # On pull requests, the images are built and tested, but they are not pushed.
 # Docker image names:
 # - ghcr.io/sage-bionetworks/namhub_qc_scripts/<folder_name>:<release_tag>
@@ -18,6 +19,13 @@ on:
       - "scrnaseq_qc_pipeline/checks/**"
       - "requirements.txt"
       - ".github/workflows/publish-py-dcqc-images.yml"
+
+# Release runs share one group, so that two publish runs cannot race to set
+# the "latest" tag. A release run is never cancelled.
+# Each pull request has its own group. A new push cancels the older run.
+concurrency:
+  group: ${{ github.event_name == 'release' && 'publish-py-dcqc-images-release' || format('publish-py-dcqc-images-pr-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -36,6 +44,8 @@ jobs:
       # Only folders that have a test folder and a docker_test folder.
       docker_folders: ${{ steps.filter_docker.outputs.docker_folders }}
       image_prefix: ${{ steps.find.outputs.image_prefix }}
+      # "true" only for the full release with the highest version.
+      is_latest: ${{ steps.latest.outputs.is_latest }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -125,6 +135,39 @@ jobs:
           fi
           echo "docker_folders=$kept" >> "$GITHUB_OUTPUT"
 
+      - name: Decide if this release gets the latest tag
+        id: latest
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          # Only the full release with the highest version gets "latest".
+          # A patch to an older line (for example v0.1.5 after v0.2.0)
+          # must not move "latest" back. Use a version sort, not the
+          # GitHub "latest release" mark, because GitHub can set that
+          # mark on an older release when it is published.
+          if [ "$PRERELEASE" = "true" ]; then
+            echo "Pre-release $TAG does not get the latest tag."
+            echo "is_latest=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Add TAG to the list, in case the list does not show it yet.
+          highest="$({
+            gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 \
+              --exclude-drafts --exclude-pre-releases \
+              --json tagName --jq '.[].tagName'
+            echo "$TAG"
+          } | sort -V | tail -n 1)"
+          if [ "$highest" = "$TAG" ]; then
+            echo "$TAG is the highest full release. It gets the latest tag."
+            echo "is_latest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::$TAG is not the highest full release ($highest). The latest tag is not changed."
+            echo "is_latest=false" >> "$GITHUB_OUTPUT"
+          fi
+
   # Run the tests in each check's test folder. If a test fails, no image
   # is published.
   test:
@@ -198,7 +241,7 @@ jobs:
           # That image stays in the local Docker image store only.
           tags: |
             type=raw,value=${{ github.event.release.tag_name }},enable=${{ github.event_name == 'release' }}
-            type=raw,value=latest,enable=${{ github.event_name == 'release' && !github.event.release.prerelease }}
+            type=raw,value=latest,enable=${{ github.event_name == 'release' && needs.find-docker-folders.outputs.is_latest == 'true' }}
             type=ref,event=pr
 
       # Build the image into the local Docker image store only. It is pushed
