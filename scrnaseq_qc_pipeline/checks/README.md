@@ -42,6 +42,42 @@ The matching py-dcqc test classes (`FqLintTest`, `FastqcTest`,
 metrics, and the `FastqSuite`/`CellrangerMatrixTarSuite` entries) are in
 `py_dcqc_integration/`, with a patch for py-dcqc.
 
+### Tests: `<check>/test/test_<check>.py` (pytest)
+
+Every folder in `py_dcqc/` that has a `Dockerfile` also has a `test/`
+folder with pytest tests for that check. They build the check's image from
+its `Dockerfile` (from the repo root, as the publishing workflow does), run
+it on small inputs each test writes itself, the way nf-dcqc runs it (as the
+calling user, in the working directory, with `std_out.txt`, `std_err.txt`
+and `exit_code.txt`), and check the exit code and, where it matters, the
+metrics. From the repo root:
+
+```
+pip install -r scrnaseq_qc_pipeline/checks/py_dcqc/requirements-test.txt
+pytest scrnaseq_qc_pipeline/checks/py_dcqc/fastqc     # one check
+pytest scrnaseq_qc_pipeline/checks/py_dcqc            # all of them
+```
+
+- To test an image that's already built instead of building one, pass
+  `--image CHECK=IMAGE`, e.g. `--image kraken2_qc=qc-kraken2-qc:test`
+  (repeatable). Built images are tagged `namhub-qc-<check>:pytest`.
+- Needs Docker. The `kraken2_qc` tests need about 10 GB of memory for
+  Kraken2's database.
+- After exit 0 or 1, stdout must be empty or one JSON object: the rule
+  py-dcqc applies (anything else would be an ERROR there). Every test checks
+  this.
+
+The fixtures (`check_image`, `run_check`) are in `py_dcqc/conftest.py`; the
+runner and input generators are in `py_dcqc/dcqc_testing.py`. A new check
+adds `test/test_<check>.py` (the name must be unique across checks).
+
+| Check | Tests (expected exit code) |
+|---|---|
+| `fq_lint` | good pair (0), good single file (0), record whose quality is shorter than its sequence (1), good + truncated gzip (1), not gzip (1), good + missing mate (2) |
+| `fastqc` | good pair, with all 10 modules, the R1/R2 comparison and the MultiQC metrics present (0), identical reads, so modules FAIL (1), good + truncated gzip (1), not gzip (1), good + missing mate (2) |
+| `kraken2_qc` | good pair, with every read counted (0), good + truncated gzip (1), not gzip (1), good + missing mate (2) |
+| `matrix_content_qc` | good archive, with exact expected numbers (0), no counts (1), not an archive (1), missing file (2) |
+
 ## Decided: `fastqc`/`kraken2_qc`/`fastq_aggregate`/`multiqc` merged into `raw_read_qc`
 
 These four used to be separate checks. andrewelamb's PR #1 review

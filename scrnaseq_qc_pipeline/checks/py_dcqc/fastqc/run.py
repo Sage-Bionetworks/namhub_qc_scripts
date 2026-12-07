@@ -137,17 +137,18 @@ def main() -> int:
             per_file_metrics.append({"fname": fname, "error": message})
             continue
 
-        findings, summary = summarize_fastqc_data(fname, fname, fastq_path, data_txt, label=fname)
+        _, summary = summarize_fastqc_data(fname, fname, fastq_path, data_txt, label=fname)
         per_file_summaries.append(summary)
-        modules = {
-            f["check"].split(":", 1)[1]: f["status"]
-            for f in findings if f["check"].startswith("fastqc_module:")
-        }
+        parsed = parse_fastqc_data(data_txt)
+        # Every module FastQC ran, PASS included. (summarize_fastqc_data's
+        # findings list only WARN/FAIL modules -- they feed a problems-only
+        # report -- so they aren't used for this.)
+        modules = {name: status.upper() for name, status in parsed["modules"].items()}
         failed_modules = [name for name, status in modules.items() if status == "FAIL"]
         if failed_modules:
             fail_reasons.append(f"{fname}: FastQC FAIL module(s): {', '.join(failed_modules)}")
 
-        overrepresented = overrepresented_sequences(parse_fastqc_data(data_txt)["module_lines"])
+        overrepresented = overrepresented_sequences(parsed["module_lines"])
         per_file_metrics.append({
             "fname": fname,
             "total_sequences": _number(summary.get("total_sequences")),

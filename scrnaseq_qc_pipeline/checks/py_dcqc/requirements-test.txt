@@ -1,0 +1,2 @@
+# For the tests in each check's test/ folder (see ../README.md). They also need Docker.
+pytest==9.2.0
