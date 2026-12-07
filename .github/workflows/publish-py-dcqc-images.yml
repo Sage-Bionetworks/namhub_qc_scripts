@@ -42,7 +42,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       # Only folders that have a test folder and a docker_test folder.
-      docker_folders: ${{ steps.filter_docker.outputs.docker_folders }}
+      docker_folders: ${{ steps.filter.outputs.docker_folders }}
       image_prefix: ${{ steps.find.outputs.image_prefix }}
       # "true" only for the full release with the highest version.
       is_latest: ${{ steps.latest.outputs.is_latest }}
@@ -100,52 +100,33 @@ jobs:
           # GHCR image names must be lowercase.
           echo "image_prefix=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
-      - name: Filter out folders missing test folder
+      - name: Filter out folders missing test folders
         id: filter
         env:
           DOCKER_FOLDERS: ${{ steps.find.outputs.docker_folders }}
         run: |
           # Publish only folders (the folder of the Dockerfile) that have
-          # a test folder. Skip all others, with a warning.
+          # all of the required test folders. Skip all others, with a
+          # warning that names each missing folder.
+          required=(test docker_test)
           kept='[]'
           while IFS= read -r docker_folder; do
             file="$(jq -r '.file' <<< "$docker_folder")"
             check_dir="$(dirname "$file")"
-            if [ -d "$check_dir/test" ]; then
+            missing=()
+            for sub in "${required[@]}"; do
+              [ -d "$check_dir/$sub" ] || missing+=("$sub")
+            done
+            if [ ${#missing[@]} -eq 0 ]; then
               kept="$(jq -c --argjson c "$docker_folder" '. + [$c]' <<< "$kept")"
             else
-              echo "::warning::Skipped $check_dir: it has a Dockerfile but no test folder."
+              (IFS=,; echo "::warning::Skipped $check_dir: it has a Dockerfile but these folders are missing: ${missing[*]}")
             fi
           done < <(jq -c '.[]' <<< "$DOCKER_FOLDERS")
           echo "Kept: $kept"
           # An empty matrix is not valid, so stop here if no folders are left.
           if [ "$kept" = '[]' ]; then
-            echo "No folder with a Dockerfile also has a test folder." >&2
-            exit 1
-          fi
-          echo "docker_folders=$kept" >> "$GITHUB_OUTPUT"
-
-      - name: Filter out folders missing docker test folder
-        id: filter_docker
-        env:
-          DOCKER_FOLDERS: ${{ steps.filter.outputs.docker_folders }}
-        run: |
-          # Publish only folders (the folder of the Dockerfile) that have
-          # a docker_test folder. Skip all others, with a warning.
-          kept='[]'
-          while IFS= read -r docker_folder; do
-            file="$(jq -r '.file' <<< "$docker_folder")"
-            check_dir="$(dirname "$file")"
-            if [ -d "$check_dir/docker_test" ]; then
-              kept="$(jq -c --argjson c "$docker_folder" '. + [$c]' <<< "$kept")"
-            else
-              echo "::warning::Skipped $check_dir: it has a Dockerfile but no docker_test folder."
-            fi
-          done < <(jq -c '.[]' <<< "$DOCKER_FOLDERS")
-          echo "Kept: $kept"
-          # An empty matrix is not valid, so stop here if no folders are left.
-          if [ "$kept" = '[]' ]; then
-            echo "No folder with a Dockerfile also has a docker_test folder." >&2
+            echo "No folder with a Dockerfile also has all of these folders: ${required[*]}" >&2
             exit 1
           fi
           echo "docker_folders=$kept" >> "$GITHUB_OUTPUT"
