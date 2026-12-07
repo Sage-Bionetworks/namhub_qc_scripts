@@ -99,6 +99,7 @@ jobs:
             type=raw,value=latest,enable=${{ !github.event.release.prerelease }}
 
       - name: Build and push ${{ matrix.check.name }}
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           # All py_dcqc images build from the repo root (see each Dockerfile header).
@@ -108,3 +109,72 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+      # Record what this job pushed, so the summary job can list it.
+      - name: Record published image
+        env:
+          NAME: ${{ matrix.check.name }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p published
+          {
+            echo "name=$NAME"
+            echo "digest=$DIGEST"
+            echo "$TAGS" | sed '/^$/d; s/^/tag=/'
+          } > "published/$NAME.txt"
+          cat "published/$NAME.txt"
+
+      - name: Upload published image record
+        uses: actions/upload-artifact@v4
+        with:
+          name: published-${{ matrix.check.name }}
+          path: published/${{ matrix.check.name }}.txt
+          retention-days: 1
+
+  summary:
+    needs: [discover, publish]
+    # Run also when some publish jobs fail, so the list shows what did publish.
+    if: always() && needs.discover.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download published image records
+        # If no image was published, there are no artifacts. Keep going, so
+        # the next step can report this.
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: published-*
+          path: published
+          merge-multiple: true
+
+      - name: List published images
+        env:
+          CHECKS: ${{ needs.discover.outputs.checks }}
+        run: |
+          shopt -s nullglob
+          # Checks that were found but have no record did not publish.
+          missing="$(jq -r '.[].name' <<< "$CHECKS" | while IFS= read -r n; do
+            [ -f "published/$n.txt" ] || echo "$n"
+          done)"
+          {
+            echo "## Published Docker images"
+            echo
+            echo "| Check | Image | Digest |"
+            echo "| --- | --- | --- |"
+            for f in published/*.txt; do
+              name="$(sed -n 's/^name=//p' "$f")"
+              digest="$(sed -n 's/^digest=//p' "$f")"
+              sed -n 's/^tag=//p' "$f" | while IFS= read -r tag; do
+                echo "| $name | \`$tag\` | \`$digest\` |"
+              done
+            done
+            if [ -n "$missing" ]; then
+              echo
+              echo "### Not published"
+              echo
+              echo "$missing" | sed 's/^/- /'
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          # Fail this job if any check did not publish.
+          [ -z "$missing" ]
