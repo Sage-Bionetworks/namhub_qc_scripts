@@ -19,8 +19,8 @@ from types import ModuleType
 
 import pytest
 
-import dcqc_testing
-from dcqc_testing import Result, check_stdout, load_check
+import testing_helpers
+from testing_helpers import Result, check_stdout, load_check
 
 
 def _test_dir(request) -> Path:
@@ -70,8 +70,8 @@ def run_image(tmp_path):
 
     def run(*args: str, timeout: float = 600) -> Result:
         try:
-            result = dcqc_testing.run_image(image, tmp_path, list(args), timeout)
-        except dcqc_testing.ImageTimeout as exc:
+            result = testing_helpers.run_image(image, tmp_path, list(args), timeout)
+        except testing_helpers.ImageTimeout as exc:
             pytest.fail(str(exc))
         check_stdout(result)
         return result

@@ -15,7 +15,7 @@ import subprocess
 
 import pytest
 
-from dcqc_testing import ERROR, FAIL, PASS, touch
+from testing_helpers import ERROR, FAIL, PASS, touch
 
 GOOD_PAIR = {"s_R1.fastq.gz": "human_reads.kraken2report.txt", "s_R2.fastq.gz": "random_reads.kraken2report.txt"}
 

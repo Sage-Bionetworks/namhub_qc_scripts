@@ -18,7 +18,7 @@ failure).
 from collections.abc import Callable
 from pathlib import Path
 
-from dcqc_testing import (
+from testing_helpers import (
     ERROR,
     FAIL,
     PASS,

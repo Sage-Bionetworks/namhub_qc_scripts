@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from dcqc_testing import ERROR, FAIL, PASS, touch
+from testing_helpers import ERROR, FAIL, PASS, touch
 
 GOOD_PAIR = {"s_R1.fastq.gz": "good_R1_fastqc_data.txt", "s_R2.fastq.gz": "good_R2_fastqc_data.txt"}
 

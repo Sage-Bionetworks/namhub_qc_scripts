@@ -68,7 +68,7 @@ pytest scrnaseq_qc_pipeline/checks/py_dcqc            # all of them
   this.
 
 The fixtures (`check`, `run_check`, `test_data`) are in
-`py_dcqc/conftest.py`; the helpers are in `py_dcqc/dcqc_testing.py`. A new
+`py_dcqc/conftest.py`; the helpers are in `py_dcqc/testing_helpers.py`. A new
 check adds `test/test_<check>.py` (the name must be unique across checks).
 
 Each check's `docker_test/` folder has tests for its built image. They
