@@ -1,0 +1,368 @@
+name: Test and publish images
+
+# For each directory in PY_DCQC_DIRS, each subdirectory with a Dockerfile is built and pushed to GHCR.
+# The full release with the highest version also gets the "latest" tag.
+# Pre-releases and patches to older release lines do not.
+# On pull requests, the images are built and tested, but they are not pushed.
+# Docker image names:
+# - ghcr.io/sage-bionetworks/namhub_qc_scripts/<folder_name>:<release_tag>
+# - example: ghcr.io/sage-bionetworks/namhub_qc_scripts/matrix_content_qc:v0.1.0
+
+
+on:
+  release:
+    types: [published]
+  # Build and test (but do not push) on pull requests, so that a defect is
+  # found before the merge, not after the release.
+  # This list skips only paths that the images do not use. Do not change it to
+  # an include list: the Dockerfiles COPY shared modules from outside checks/,
+  # and an include list can easily miss a new shared file.
+  pull_request:
+    paths-ignore:
+      - "atacseq_qc_pipeline/**"
+      - "rnaseq_qc_pipeline/**"
+      - "**.md"
+
+# Each release has its own group, so that a release run is never cancelled.
+# The "sort -V" check in the workflow controls which release gets the
+# "latest" tag.
+# Each pull request has its own group. A new push cancels the older run.
+concurrency:
+  group: ${{ github.event_name == 'release' && format('publish-py-dcqc-images-release-{0}', github.event.release.tag_name) || format('publish-py-dcqc-images-pr-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # One directory on each line. Each subdirectory with a Dockerfile
+  # becomes one image.
+  PY_DCQC_DIRS: |
+    scrnaseq_qc_pipeline/checks/py_dcqc
+
+jobs:
+  find-docker-folders:
+    name: Find docker folders
+    runs-on: ubuntu-latest
+    outputs:
+      # Only folders that have a test folder and a docker_test folder.
+      docker_folders: ${{ steps.filter.outputs.docker_folders }}
+      image_prefix: ${{ steps.find.outputs.image_prefix }}
+      # "true" only for the full release with the highest version.
+      is_latest: ${{ steps.latest.outputs.is_latest }}
+    steps:
+      # The release tag is used without changes as the Docker image tag.
+      # Stop now, before the tests and builds, if Docker cannot use it.
+      - name: Check that the release tag is a valid Docker tag
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          # A Docker tag has 1 to 128 characters from [A-Za-z0-9_.-],
+          # and it cannot start with "." or "-".
+          if [[ ! "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+            echo "::error::Release tag '$TAG' is not a valid Docker tag. Use 1 to 128 characters from A-Z, a-z, 0-9, '_', '.', and '-', and do not start with '.' or '-' (for example v1.0.0)."
+            exit 1
+          fi
+          echo "Release tag $TAG is a valid Docker tag."
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Find Docker Folders
+        id: find
+        run: |
+          # If a directory has no Dockerfile, skip it. Do not loop over
+          # the literal glob pattern.
+          shopt -s nullglob
+          docker_folders='[]'
+          while IFS= read -r dir; do
+            [ -z "$dir" ] && continue
+            for dockerfile in "$dir"/*/Dockerfile; do
+              name="$(basename "$(dirname "$dockerfile")")"
+              docker_folders="$(jq -c --arg n "$name" --arg f "$dockerfile" \
+                '. + [{name: $n, file: $f}]' <<< "$docker_folders")"
+            done
+          done <<< "$PY_DCQC_DIRS"
+          echo "Found: $docker_folders"
+          if [ "$docker_folders" = '[]' ]; then
+            echo "No Dockerfiles found in any of these directories:" >&2
+            echo "$PY_DCQC_DIRS" >&2
+            exit 1
+          fi
+          # The image name and the artifact name use only the folder name.
+          # Two folders with the same name in different PY_DCQC_DIRS
+          # directories would push to the same image, so stop here.
+          dups="$(jq -r 'group_by(.name) | map(select(length > 1) | .[0].name) | .[]' <<< "$docker_folders")"
+          if [ -n "$dups" ]; then
+            echo "These check names occur in more than one PY_DCQC_DIRS directory:" >&2
+            echo "$dups" >&2
+            echo "Each check folder name must be unique, because it is the image name." >&2
+            exit 1
+          fi
+          echo "docker_folders=$docker_folders" >> "$GITHUB_OUTPUT"
+          # GHCR image names must be lowercase.
+          echo "image_prefix=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Filter out folders missing test folders
+        id: filter
+        env:
+          DOCKER_FOLDERS: ${{ steps.find.outputs.docker_folders }}
+        run: |
+          # Publish only folders (the folder of the Dockerfile) that have
+          # all of the required test folders. Skip all others, with a
+          # warning that names each missing folder.
+          required=(test docker_test)
+          kept='[]'
+          while IFS= read -r docker_folder; do
+            file="$(jq -r '.file' <<< "$docker_folder")"
+            check_dir="$(dirname "$file")"
+            missing=()
+            for sub in "${required[@]}"; do
+              [ -d "$check_dir/$sub" ] || missing+=("$sub")
+            done
+            if [ ${#missing[@]} -eq 0 ]; then
+              kept="$(jq -c --argjson c "$docker_folder" '. + [$c]' <<< "$kept")"
+            else
+              (IFS=,; echo "::warning::Skipped $check_dir: it has a Dockerfile but these folders are missing: ${missing[*]}")
+            fi
+          done < <(jq -c '.[]' <<< "$DOCKER_FOLDERS")
+          echo "Kept: $kept"
+          # An empty matrix is not valid, so stop here if no folders are left.
+          if [ "$kept" = '[]' ]; then
+            echo "No folder with a Dockerfile also has all of these folders: ${required[*]}" >&2
+            exit 1
+          fi
+          echo "docker_folders=$kept" >> "$GITHUB_OUTPUT"
+
+      - name: Decide if this release gets the latest tag
+        id: latest
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          # Only the full release with the highest version gets "latest".
+          # A patch to an older line (for example v0.1.5 after v0.2.0)
+          # must not move "latest" back. Use a version sort, not the
+          # GitHub "latest release" mark, because GitHub can set that
+          # mark on an older release when it is published.
+          if [ "$PRERELEASE" = "true" ]; then
+            echo "Pre-release $TAG does not get the latest tag."
+            echo "is_latest=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Add TAG to the list, in case the list does not show it yet.
+          highest="$({
+            gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 \
+              --exclude-drafts --exclude-pre-releases \
+              --json tagName --jq '.[].tagName'
+            echo "$TAG"
+          } | sort -V | tail -n 1)"
+          if [ "$highest" = "$TAG" ]; then
+            echo "$TAG is the highest full release. It gets the latest tag."
+            echo "is_latest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::$TAG is not the highest full release ($highest). The latest tag is not changed."
+            echo "is_latest=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Run the tests in each check's test folder. If a test fails, no image
+  # is published.
+  test:
+    name: Unit tests (${{ matrix.docker_folder.name }})
+    needs: find-docker-folders
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        docker_folder: ${{ fromJSON(needs.find-docker-folders.outputs.docker_folders) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r scrnaseq_qc_pipeline/checks/py_dcqc/requirements-test.txt
+
+      - name: Test ${{ matrix.docker_folder.name }}
+        env:
+          FILE: ${{ matrix.docker_folder.file }}
+        run: pytest "$(dirname "$FILE")/test"
+
+  publish:
+    # Pull requests only build and test the image. Releases also push it.
+    name: ${{ github.event_name == 'release' && 'Build, test, and publish' || 'Build and test' }} image (${{ matrix.docker_folder.name }})
+    needs: [find-docker-folders, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        docker_folder: ${{ fromJSON(needs.find-docker-folders.outputs.docker_folders) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # kraken2_qc is ~17GB (the Kraken2 database is baked in). The default
+      # runner does not have enough free disk for it without this cleanup.
+      - name: Free disk space
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+          docker image prune -af || true
+          docker builder prune -af || true
+          df -h
+
+      - name: Log in to GHCR
+        if: github.event_name == 'release'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ needs.find-docker-folders.outputs.image_prefix }}/${{ matrix.docker_folder.name }}
+          flavor: |
+            latest=false
+          # On a pull request there is no release, so use a pr-<number> tag.
+          # That image stays in the local Docker image store only.
+          tags: |
+            type=raw,value=${{ github.event.release.tag_name }},enable=${{ github.event_name == 'release' }}
+            type=raw,value=latest,enable=${{ github.event_name == 'release' && needs.find-docker-folders.outputs.is_latest == 'true' }}
+            type=ref,event=pr
+
+      # Build the image into the local Docker image store only. It is pushed
+      # after its tests pass.
+      - name: Build ${{ matrix.docker_folder.name }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          # All py_dcqc images build from the repo root (see each Dockerfile header).
+          context: .
+          file: ${{ matrix.docker_folder.file }}
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install test dependencies
+        run: pip install -r scrnaseq_qc_pipeline/checks/py_dcqc/requirements-test.txt
+
+      # Run the tests in the docker_test folder against the image built
+      # above. If a test fails, the image is not pushed.
+      - name: Test ${{ matrix.docker_folder.name }} image
+        env:
+          FILE: ${{ matrix.docker_folder.file }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          export DCQC_IMAGE="$(head -n 1 <<< "$TAGS")"
+          pytest "$(dirname "$FILE")/docker_test"
+
+      # Push the exact image that was tested. Do not build again, because a
+      # second build can make a different image. Pull requests do not push.
+      - name: Push ${{ matrix.docker_folder.name }}
+        if: github.event_name == 'release'
+        id: push
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          first_tag=""
+          while IFS= read -r tag; do
+            [ -n "$tag" ] || continue
+            docker push "$tag"
+            [ -n "$first_tag" ] || first_tag="$tag"
+          done <<< "$TAGS"
+          # RepoDigests has the form <repo>@sha256:...; keep only the digest.
+          repo_digest="$(docker inspect --format='{{index .RepoDigests 0}}' "$first_tag")"
+          echo "digest=${repo_digest#*@}" >> "$GITHUB_OUTPUT"
+
+      # Record what this job pushed, so the summary job can list it.
+      - name: Record published image
+        if: github.event_name == 'release'
+        env:
+          NAME: ${{ matrix.docker_folder.name }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir -p published
+          {
+            echo "name=$NAME"
+            echo "digest=$DIGEST"
+            echo "$TAGS" | sed '/^$/d; s/^/tag=/'
+          } > "published/$NAME.txt"
+          cat "published/$NAME.txt"
+
+      - name: Upload published image record
+        if: github.event_name == 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: published-${{ matrix.docker_folder.name }}
+          path: published/${{ matrix.docker_folder.name }}.txt
+          retention-days: 1
+
+  summary:
+    name: Summary
+    needs: [find-docker-folders, publish]
+    # Run also when some publish jobs fail, so the list shows what did publish.
+    # Pull requests do not publish, so there is nothing to list.
+    if: always() && github.event_name == 'release' && needs.find-docker-folders.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download published image records
+        # If no image was published, there are no artifacts. Keep going, so
+        # the next step can report this.
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: published-*
+          path: published
+          merge-multiple: true
+
+      - name: List published images
+        env:
+          DOCKER_FOLDERS: ${{ needs.find-docker-folders.outputs.docker_folders }}
+        run: |
+          shopt -s nullglob
+          # Checks that were found but have no record did not publish.
+          missing="$(jq -r '.[].name' <<< "$DOCKER_FOLDERS" | while IFS= read -r n; do
+            [ -f "published/$n.txt" ] || echo "$n"
+          done)"
+          {
+            echo "## Published Docker images"
+            echo
+            echo "| Check | Image | Digest |"
+            echo "| --- | --- | --- |"
+            for f in published/*.txt; do
+              name="$(sed -n 's/^name=//p' "$f")"
+              digest="$(sed -n 's/^digest=//p' "$f")"
+              sed -n 's/^tag=//p' "$f" | while IFS= read -r tag; do
+                echo "| $name | \`$tag\` | \`$digest\` |"
+              done
+            done
+            if [ -n "$missing" ]; then
+              echo
+              echo "### Not published"
+              echo
+              echo "$missing" | sed 's/^/- /'
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          # Fail this job if any check did not publish.
+          [ -z "$missing" ]
